@@ -1,0 +1,30 @@
+edition: 3.0.0
+name: resume-analyzer
+access: default
+
+resources:
+  resume-service:
+    component: fc3
+    props:
+      region: cn-shanghai
+      functionName: ResumeAnalyzerFunction
+      runtime: python3.12
+      handler: src.main.handler
+      memorySize: 1024
+      timeout: 120
+      code: ./deploy_dist
+      environmentVariables:
+        AI_API_KEY: sk-ce369b07a2714ac4812e8ea9271f6be8
+        AI_BASE_URL: https://dashscope.aliyuncs.com/compatible-mode/v1
+        AI_MODEL: qwen-plus
+        REDIS_ENABLED: 'false'
+      internetAccess: true
+      triggers:
+        - triggerName: httpTrigger
+          triggerType: http
+          triggerConfig:
+            methods:
+              - GET
+              - POST
+              - OPTIONS
+            authType: anonymous
