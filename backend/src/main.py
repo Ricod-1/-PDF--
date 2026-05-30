@@ -51,10 +51,9 @@ async def shutdown():
 #   通过 s deploy 部署到 FC Python 3.12 运行时
 #   将 FC HTTP 事件桥接到 FastAPI ASGI 应用
 
-async def _asgi_lifespan():
-    """确保 FastAPI 生命周期正确启动"""
-    # FastAPI on_event("startup") 已在 app 构造时注册，无需额外操作
-    pass
+async def _dispatch_asgi(scope, receive, send):
+    """FastAPI ASGI 分发入口。"""
+    await app(scope, receive, send)
 
 
 def handler(event, context):
@@ -62,16 +61,41 @@ def handler(event, context):
 
     将 FC HTTP 触发器事件转换为 ASGI 请求，由 FastAPI 处理。
     """
+    # 解析 FC3.0 HTTP 触发器事件格式
+    # 典型结构: { version, rawPath, headers, queryParameters, body, isBase64Encoded, requestContext: { http: { method, path } } }
     try:
-        evt = json.loads(event) if isinstance(event, str) else (event or {})
+        if isinstance(event, bytes):
+            evt = json.loads(event.decode("utf-8"))
+        elif isinstance(event, str):
+            evt = json.loads(event)
+        else:
+            evt = event or {}
     except (json.JSONDecodeError, TypeError):
         evt = {}
 
-    method = (evt.get("httpMethod") or "GET").upper()
-    path = evt.get("path") or "/"
+    request_context = evt.get("requestContext") or {}
+    http_info = request_context.get("http") if isinstance(request_context, dict) else {}
+
+    method = "GET"
+    path = "/"
+    if isinstance(http_info, dict):
+        method = (http_info.get("method") or "GET").upper()
+        path = http_info.get("path") or "/"
+    # fallback: 使用顶层字段
+    if path == "/":
+        path = evt.get("rawPath") or evt.get("path") or "/"
+    if method == "GET":
+        method = (evt.get("httpMethod") or "GET").upper()
+
+    body_str = str(evt.get("body") or "")
+    if evt.get("isBase64Encoded"):
+        import base64
+        body_bytes = base64.b64decode(body_str)
+    else:
+        body_bytes = body_str.encode("utf-8")
+
     qs = urlencode(evt.get("queryParameters") or {})
     raw_headers = evt.get("headers") or {}
-    body_bytes = (evt.get("body") or "").encode("utf-8")
 
     headers = [
         (k.lower().encode(), str(v).encode())
@@ -107,7 +131,16 @@ def handler(event, context):
         elif event["type"] == "http.response.body":
             response_body.append(event.get("body", b""))
 
-    asyncio.run(app(scope, receive, send))
+    # 兼容 FC 环境中可能已有事件循环的情况
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    if loop is None:
+        asyncio.run(_dispatch_asgi(scope, receive, send))
+    else:
+        loop.run_until_complete(_dispatch_asgi(scope, receive, send))
 
     return {
         "statusCode": response_status[0],

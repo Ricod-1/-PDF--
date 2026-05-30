@@ -1,12 +1,13 @@
 // 后端 API 地址
-// 优先使用 URL 参数 ?api=xxx，其次自动检测部署环境，最后回退到 localhost
+// 优先使用 URL 参数 ?api=xxx，其次使用 FC 部署地址，最后回退 localhost
 const API_BASE = (() => {
   const params = new URLSearchParams(window.location.search);
   if (params.get('api')) return params.get('api');
-  // GitHub Pages 上默认通过 localhost 回退，部署后可通过 ?api= 指定后端地址
+  if (window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+    return 'https://resumeafunction-rnebowoxgl.cn-shanghai.fcapp.run';
+  }
   return 'http://localhost:8080';
 })();
-console.log('[API_BASE]', API_BASE);
 
 const app = Vue.createApp({
   data() {

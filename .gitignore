@@ -11,3 +11,8 @@ dist/
 .idea/
 *.swp
 *.swo
+deploy_dist/
+deploy_build/
+*.zip
+*.pyc
+build/
