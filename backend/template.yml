@@ -1,0 +1,28 @@
+# 阿里云函数计算 (FC) 部署配置
+# 使用 `fun deploy` 或通过 FC 控制台创建服务
+ROSTemplateFormatVersion: '2015-09-01'
+Transform: 'Aliyun::Serverless-2018-04-03'
+Resources:
+  ResumeAnalyzerService:
+    Type: 'Aliyun::Serverless::Service'
+    Properties:
+      Description: AI 简历分析系统
+      Nas: 'Auto'
+    ResumeAnalyzerFunction:
+      Type: 'Aliyun::Serverless::Function'
+      Properties:
+        Handler: src.main.handler
+        Runtime: python3.12
+        Timeout: 120
+        MemorySize: 1024
+        EnvironmentVariables:
+          AI_API_KEY: '${AI_API_KEY}'
+          AI_BASE_URL: 'https://dashscope.aliyuncs.com/compatible-mode/v1'
+          AI_MODEL: 'qwen-plus'
+          REDIS_ENABLED: 'false'
+      Events:
+        HTTPTrigger:
+          Type: HTTP
+          Properties:
+            AuthType: ANONYMOUS
+            Methods: ['GET', 'POST', 'OPTIONS']

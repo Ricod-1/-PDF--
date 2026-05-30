@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI 简历分析系统</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- 顶部导航 -->
+    <header class="header">
+      <div class="container">
+        <div class="header-content">
+          <h1 class="logo">AI 简历分析系统</h1>
+          <p class="subtitle">智能解析 · 精准匹配 · 高效筛选</p>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- 步骤指示器 -->
+      <div class="steps">
+        <div class="step" :class="{ active: currentStep >= 1, done: currentStep > 1 }">
+          <div class="step-circle">1</div>
+          <span class="step-label">上传简历</span>
+        </div>
+        <div class="step-line" :class="{ active: currentStep >= 2 }"></div>
+        <div class="step" :class="{ active: currentStep >= 2, done: currentStep > 2 }">
+          <div class="step-circle">2</div>
+          <span class="step-label">解析信息</span>
+        </div>
+        <div class="step-line" :class="{ active: currentStep >= 3 }"></div>
+        <div class="step" :class="{ active: currentStep >= 3 }">
+          <div class="step-circle">3</div>
+          <span class="step-label">匹配评分</span>
+        </div>
+      </div>
+
+      <!-- 第一步：上传简历 -->
+      <section v-show="currentStep === 1" class="section-card fade-in">
+        <div
+          class="upload-area"
+          :class="{ 'drag-over': isDragOver, 'has-file': uploadedFile }"
+          @dragover.prevent="isDragOver = true"
+          @dragleave.prevent="isDragOver = false"
+          @drop.prevent="handleDrop"
+          @click="triggerUpload"
+        >
+          <input type="file" ref="fileInput" accept=".pdf" hidden @change="handleFileSelect">
+          <div v-if="!uploadedFile" class="upload-placeholder">
+            <div class="upload-icon">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+            </div>
+            <p class="upload-text">拖拽 PDF 简历到此处，或 <span class="link">点击上传</span></p>
+            <p class="upload-hint">支持 PDF 格式，最大 10MB</p>
+          </div>
+          <div v-else class="upload-file-info">
+            <div class="file-icon">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+              </svg>
+            </div>
+            <div class="file-details">
+              <p class="file-name">{{ uploadedFile.name }}</p>
+              <p class="file-size">{{ formatSize(uploadedFile.size) }}</p>
+            </div>
+            <button class="btn-icon" @click.stop="clearFile" title="移除文件">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <button class="btn btn-primary" :disabled="!uploadedFile || loading" @click="uploadAndParse">
+            <span v-if="loading" class="spinner"></span>
+            {{ loading ? '解析中...' : '开始解析' }}
+          </button>
+        </div>
+      </section>
+
+      <!-- 第二步：解析结果 -->
+      <section v-show="currentStep === 2" class="section-card fade-in">
+        <div class="section-header">
+          <h2>简历信息</h2>
+          <button class="btn btn-outline" @click="resetToStep1">重新上传</button>
+        </div>
+
+        <!-- 基本信息 -->
+        <div class="info-grid">
+          <div class="info-item">
+            <label>姓名</label>
+            <span>{{ resumeData.basic_info.name || '—' }}</span>
+          </div>
+          <div class="info-item">
+            <label>电话</label>
+            <span>{{ resumeData.basic_info.phone || '—' }}</span>
+          </div>
+          <div class="info-item">
+            <label>邮箱</label>
+            <span>{{ resumeData.basic_info.email || '—' }}</span>
+          </div>
+          <div class="info-item">
+            <label>地址</label>
+            <span>{{ resumeData.basic_info.address || '—' }}</span>
+          </div>
+        </div>
+
+        <!-- 求职意向 -->
+        <div v-if="resumeData.job_intent" class="info-section">
+          <h3>求职意向</h3>
+          <div class="info-grid">
+            <div class="info-item">
+              <label>期望职位</label>
+              <span>{{ resumeData.job_intent.expected_position || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <label>期望薪资</label>
+              <span>{{ resumeData.job_intent.expected_salary || '—' }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 背景信息 -->
+        <div v-if="resumeData.background_info" class="info-section">
+          <h3>背景信息</h3>
+          <div class="info-grid">
+            <div class="info-item">
+              <label>工作年限</label>
+              <span>{{ resumeData.background_info.work_years || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <label>学历背景</label>
+              <span>{{ resumeData.background_info.education || '—' }}</span>
+            </div>
+          </div>
+          <div v-if="resumeData.background_info.project_experience" class="project-list">
+            <label>项目经历</label>
+            <ul>
+              <li v-for="(proj, i) in resumeData.background_info.project_experience" :key="i">
+                {{ proj }}
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- JD 输入 -->
+        <div class="jd-section">
+          <h3>岗位需求匹配</h3>
+          <textarea
+            v-model="jobDescription"
+            rows="5"
+            placeholder="在此粘贴岗位描述（JD），例如：&#10;职位：Python 后端开发工程师&#10;要求：3年以上 Python 开发经验，熟悉 FastAPI、Django 等框架，掌握 MySQL、Redis..."
+          ></textarea>
+          <button class="btn btn-primary" :disabled="!jobDescription.trim() || matching" @click="doMatch">
+            <span v-if="matching" class="spinner"></span>
+            {{ matching ? '匹配中...' : '开始匹配' }}
+          </button>
+        </div>
+      </section>
+
+      <!-- 第三步：匹配结果 -->
+      <section v-show="currentStep === 3" class="section-card fade-in">
+        <div class="section-header">
+          <h2>匹配结果</h2>
+          <div class="header-actions">
+            <button class="btn btn-outline" @click="currentStep = 2">返回调整</button>
+            <button class="btn btn-outline" @click="resetAll">重新开始</button>
+          </div>
+        </div>
+
+        <!-- 评分卡片 -->
+        <div class="scores-row">
+          <div class="score-card primary">
+            <div class="score-ring">
+              <svg viewBox="0 0 120 120">
+                <circle cx="60" cy="60" r="54" class="ring-bg"/>
+                <circle cx="60" cy="60" r="54" class="ring-fill"
+                  :style="{ strokeDasharray: circumference, strokeDashoffset: calcOffset(matchResult.overall_score) }"/>
+              </svg>
+              <div class="score-value">{{ matchResult.overall_score }}</div>
+            </div>
+            <p class="score-label">综合评分</p>
+          </div>
+          <div class="score-card">
+            <div class="score-ring small">
+              <svg viewBox="0 0 120 120">
+                <circle cx="60" cy="60" r="54" class="ring-bg"/>
+                <circle cx="60" cy="60" r="54" class="ring-fill secondary"
+                  :style="{ strokeDasharray: circumference, strokeDashoffset: calcOffset(matchResult.skill_match_rate) }"/>
+              </svg>
+              <div class="score-value">{{ matchResult.skill_match_rate }}</div>
+            </div>
+            <p class="score-label">技能匹配率</p>
+          </div>
+          <div class="score-card">
+            <div class="score-ring small">
+              <svg viewBox="0 0 120 120">
+                <circle cx="60" cy="60" r="54" class="ring-bg"/>
+                <circle cx="60" cy="60" r="54" class="ring-fill tertiary"
+                  :style="{ strokeDasharray: circumference, strokeDashoffset: calcOffset(matchResult.experience_relevance) }"/>
+              </svg>
+              <div class="score-value">{{ matchResult.experience_relevance }}</div>
+            </div>
+            <p class="score-label">经验相关性</p>
+          </div>
+        </div>
+
+        <!-- 技能匹配明细 -->
+        <div class="skill-details">
+          <h3>技能匹配明细</h3>
+          <div class="skill-tags">
+            <span
+              v-for="(skill, i) in matchResult.skill_match_details"
+              :key="i"
+              class="skill-tag"
+              :class="{ matched: skill.matched, missing: !skill.matched }"
+            >
+              <span v-if="skill.matched" class="tag-icon">✓</span>
+              <span v-else class="tag-icon">✗</span>
+              {{ skill.skill }}
+            </span>
+          </div>
+        </div>
+
+        <!-- AI 分析 -->
+        <div class="analysis-box">
+          <h3>AI 分析</h3>
+          <p>{{ matchResult.analysis }}</p>
+        </div>
+      </section>
+
+      <!-- 错误提示 -->
+      <transition name="fade">
+        <div v-if="error" class="error-bar">
+          <span>{{ error }}</span>
+          <button class="btn-icon" @click="error = ''">✕</button>
+        </div>
+      </transition>
+    </main>
+
+    <footer class="footer">
+      <div class="container">
+        <p>AI 简历分析系统 · 基于 FastAPI + AI 大模型</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
