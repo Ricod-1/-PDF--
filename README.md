@@ -153,7 +153,7 @@ docker tag resume-analyzer registry.cn-hangzhou.aliyuncs.com/xxx/resume-analyzer
 docker push registry.cn-hangzhou.aliyuncs.com/xxx/resume-analyzer
 ```
 
-### 前端 — GitHub Pages
+### 前端 — GitHub  Pages
 
 推送后自动触发 GitHub Actions 部署（参考 `.github/workflows/deploy-frontend.yml`），或手动将 `frontend/` 目录部署到 GitHub Pages。
 
