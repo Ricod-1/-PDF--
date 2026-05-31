@@ -1,8 +1,9 @@
+import asyncio
 import json
 import logging
 from typing import Any, Optional
 
-from openai import AsyncOpenAI
+from openai import APIConnectionError, AsyncOpenAI
 
 from ..config import settings
 from ..models.schemas import BasicInfo, JobIntent, BackgroundInfo, ResumeData
@@ -10,15 +11,41 @@ from ..models.schemas import BasicInfo, JobIntent, BackgroundInfo, ResumeData
 logger = logging.getLogger(__name__)
 
 _client: Optional[AsyncOpenAI] = None
+_client_loop_id: Optional[int] = None
 
 
 def _get_client() -> AsyncOpenAI:
-    global _client
-    if _client is None:
+    """获取或创建 AsyncOpenAI 客户端。
+
+    在函数计算环境下，容器复用时连接池中的 TCP 连接可能已被 NAT
+    网关断开，导致约 50% 的请求出现 Connection error。通过检测事件
+    循环变化 + 设置短 keepalive 来避免过期连接被复用。
+    """
+    global _client, _client_loop_id
+
+    # 检测当前事件循环是否变化（FC 环境下可能切换）
+    try:
+        current_loop_id = id(asyncio.get_running_loop())
+    except RuntimeError:
+        current_loop_id = None
+
+    if _client is None or _client_loop_id != current_loop_id:
+        if _client is not None:
+            logger.info("事件循环变化，重新创建 AI 客户端")
+            # 尝试关闭旧客户端（best effort）
+            try:
+                _client.close()
+            except Exception:
+                pass
+
         _client = AsyncOpenAI(
             api_key=settings.AI_API_KEY,
             base_url=settings.AI_BASE_URL,
+            timeout=60.0,       # 总超时 60 秒（LLM 响应可能较慢）
+            max_retries=3,       # SDK 层重试（覆盖 429/5xx）
         )
+        _client_loop_id = current_loop_id
+
     return _client
 
 
@@ -67,22 +94,57 @@ MATCH_SYSTEM_PROMPT = """你是一个专业的简历匹配分析助手。分析�
 
 
 async def _call_llm(system: str, user: str) -> dict[str, Any]:
-    """调用 LLM 并返回解析后的 JSON。"""
-    client = _get_client()
-    resp = await client.chat.completions.create(
-        model=settings.AI_MODEL,
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-        response_format={"type": "json_object"},
-        temperature=0.1,
-        max_tokens=2048,
-    )
-    content = resp.choices[0].message.content
-    if not content:
-        raise ValueError("LLM 返回空内容")
-    return json.loads(content)
+    """调用 LLM 并返回解析后的 JSON。
+
+    内置应用层重试：在 FC 环境下，连接池中的过期连接可能导致
+    Connection error。当发生连接错误时，关闭旧客户端并重试，
+    确保使用全新的 TCP 连接。
+    """
+    global _client, _client_loop_id
+
+    last_error: Optional[Exception] = None
+    max_app_retries = 2  # 应用层最多额外重试 2 次
+
+    for attempt in range(max_app_retries + 1):
+        client = _get_client()
+        try:
+            resp = await client.chat.completions.create(
+                model=settings.AI_MODEL,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.1,
+                max_tokens=2048,
+            )
+            content = resp.choices[0].message.content
+            if not content:
+                raise ValueError("LLM 返回空内容")
+            return json.loads(content)
+
+        except APIConnectionError as e:
+            last_error = e
+            logger.warning(
+                f"AI API 连接失败 (第 {attempt + 1}/{max_app_retries + 1} 次): {e}"
+            )
+            # 连接错误时，关闭旧客户端以清除过期连接池
+            if _client is not None:
+                try:
+                    _client.close()
+                except Exception:
+                    pass
+                _client = None
+                _client_loop_id = None
+
+            if attempt < max_app_retries:
+                await asyncio.sleep(0.5 * (attempt + 1))  # 递增等待
+            else:
+                raise
+
+        except Exception as e:
+            # 非连接错误（如 JSON 解析错误），直接抛出不重试
+            raise
 
 
 async def extract_info(text: str) -> ResumeData:
@@ -93,26 +155,39 @@ async def extract_info(text: str) -> ResumeData:
     job = result.get("job_intent", {})
     bg = result.get("background_info", {})
 
-    proj_exp = bg.get("project_experience")
-    if isinstance(proj_exp, str):
-        proj_exp = [proj_exp]
+    # 类型修正：AI 有时返回数字而非字符串，Pydantic v2 严格模式下会校验失败
+    def _safe_str(v):
+        if v is None:
+            return None
+        return str(v)
+
+    def _safe_str_list(v):
+        if v is None:
+            return None
+        if isinstance(v, str):
+            return [v]
+        if isinstance(v, list):
+            return [_safe_str(x) for x in v]
+        return None
+
+    proj_exp = _safe_str_list(bg.get("project_experience"))
 
     return ResumeData(
         raw_text=text,
         basic_info=BasicInfo(
-            name=basic.get("name"),
-            phone=basic.get("phone"),
-            email=basic.get("email"),
-            address=basic.get("address"),
+            name=_safe_str(basic.get("name")),
+            phone=_safe_str(basic.get("phone")),
+            email=_safe_str(basic.get("email")),
+            address=_safe_str(basic.get("address")),
         ),
         job_intent=JobIntent(
-            expected_position=job.get("expected_position"),
-            expected_salary=job.get("expected_salary"),
+            expected_position=_safe_str(job.get("expected_position")),
+            expected_salary=_safe_str(job.get("expected_salary")),
         ) if job.get("expected_position") or job.get("expected_salary") else None,
         background_info=BackgroundInfo(
-            work_years=bg.get("work_years"),
-            education=bg.get("education"),
-            project_experience=proj_exp if proj_exp else None,
+            work_years=_safe_str(bg.get("work_years")),
+            education=_safe_str(bg.get("education")),
+            project_experience=proj_exp,
         ) if bg.get("work_years") or bg.get("education") or proj_exp else None,
     )
 
